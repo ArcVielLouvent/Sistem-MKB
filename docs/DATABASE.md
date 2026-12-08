@@ -29,6 +29,16 @@ Backend membaca tiga variabel lingkungan: `DATABASE_URL` (format JDBC), `DATABAS
 4. Format pasti (host/user) bisa berbeda per project, ikuti yang tertera di dashboard.
 
 ## Skema
-- Default `JPA_DDL_AUTO=update`: Hibernate membuat/menyesuaikan tabel dari entity. Praktis untuk tugas kuliah.
-- Hindari `update` jika data penting; pertimbangkan Flyway bila skema sudah stabil.
-- Tes otomatis memakai H2 sehingga tidak menyentuh database cloud.
+- Skema ada di `backend/src/main/resources/db/schema.sql` (11 tabel, sesuai `docs/diagrams/erd-perbaikan.png`).
+  Jalankan **sekali** pada database baru (Neon SQL Editor, `psql -f`, atau MCP/CLI). File yang sama dipakai tes H2 di CI.
+- Default `JPA_DDL_AUTO=validate`: Hibernate hanya memastikan entity cocok dengan skema, tidak mengubah tabel.
+  Ubah skema dengan mengedit `schema.sql` (dan menjalankan `ALTER` di database), jangan lewat `update`.
+- Tes otomatis memakai H2 (mode PostgreSQL) sehingga tidak menyentuh database cloud.
+
+## Variabel lingkungan backend
+| Variabel | Fungsi |
+|---|---|
+| `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` | Koneksi Neon/Postgres |
+| `AUTH_SECRET` | **Wajib**, minimal 16 karakter; kunci tanda tangan token login |
+| `AUTH_TTL_HOURS` | Masa berlaku token (default 12) |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Akun Admin pertama, dibuat otomatis hanya bila tabel `staff` kosong |
