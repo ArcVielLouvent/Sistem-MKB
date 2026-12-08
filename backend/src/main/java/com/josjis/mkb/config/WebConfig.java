@@ -1,17 +1,25 @@
 package com.josjis.mkb.config;
 
+import com.josjis.mkb.security.AuthInterceptor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
 
     private final String[] allowedOrigins;
+    private final AuthInterceptor authInterceptor;
 
-    public WebConfig(@Value("${app.cors.allowed-origins}") String[] allowedOrigins) {
+    public WebConfig(@Value("${app.cors.allowed-origins}") String[] allowedOrigins,
+            AuthInterceptor authInterceptor) {
         this.allowedOrigins = allowedOrigins;
+        this.authInterceptor = authInterceptor;
     }
 
     @Override
@@ -19,5 +27,17 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addMapping("/api/**")
                 .allowedOrigins(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS");
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(authInterceptor)
+                .addPathPatterns("/api/**")
+                .excludePathPatterns("/api/ping", "/api/auth/login");
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
     }
 }

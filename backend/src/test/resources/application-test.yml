@@ -3,6 +3,19 @@ spring:
     url: jdbc:h2:mem:mkb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      # Skema berasal dari db/schema.sql (sama dengan Neon); Hibernate memastikan entity cocok dengannya.
+      ddl-auto: validate
+
+app:
+  auth:
+    secret: kunci-rahasia-khusus-tes-minimal-16
+    ttl-hours: 1
+  seed:
+    admin-username: admin
+    admin-password: admin12345
