@@ -11,6 +11,8 @@ services:
       - "5432:5432"
     volumes:
       - mkb-data:/var/lib/postgresql/data
+      # Skema dijalankan otomatis saat volume baru dibuat
+      - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mkb -d mkb"]
       interval: 5s
@@ -27,7 +29,6 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:-dev-only-secret-ganti-di-produksi}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin12345}
-      JPA_DDL_AUTO: none
     ports:
       - "8080:8080"
     depends_on:
