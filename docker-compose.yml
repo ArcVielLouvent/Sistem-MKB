@@ -22,6 +22,7 @@ services:
   backend:
     build: ./backend
     environment:
+      SPRING_PROFILES_ACTIVE: postgres
       DATABASE_URL: jdbc:postgresql://db:5432/mkb
       DATABASE_USERNAME: mkb
       DATABASE_PASSWORD: mkb
