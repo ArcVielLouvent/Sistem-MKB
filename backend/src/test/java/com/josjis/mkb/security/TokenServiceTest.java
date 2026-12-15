@@ -39,4 +39,13 @@ class TokenServiceTest {
     void secretPendekDitolak() {
         assertThrows(IllegalStateException.class, () -> new TokenService("pendek", 1));
     }
+
+    @Test
+    void secretKosongMembuatKunciAcakPerProses() {
+        TokenService a = new TokenService("", 1);
+        TokenService b = new TokenService("", 1);
+        String token = a.buat(7L, RoleStaff.KEPALA_GUDANG);
+        assertEquals(RoleStaff.KEPALA_GUDANG, a.verifikasi(token).role());
+        assertThrows(UnauthorizedException.class, () -> b.verifikasi(token));
+    }
 }

@@ -26,10 +26,17 @@ public class TokenService {
 
     public TokenService(@Value("${app.auth.secret}") String secret,
             @Value("${app.auth.ttl-hours:12}") long ttlHours) {
-        if (secret == null || secret.length() < 16) {
+        if (secret == null || secret.isBlank()) {
+            // Tanpa AUTH_SECRET: kunci acak per proses (tidak ada rahasia yang perlu dibagikan antar laptop).
+            // Konsekuensi: semua token tidak berlaku setelah aplikasi restart. Untuk staging/produksi isi AUTH_SECRET.
+            byte[] acak = new byte[32];
+            new java.security.SecureRandom().nextBytes(acak);
+            this.secret = acak;
+        } else if (secret.length() < 16) {
             throw new IllegalStateException("app.auth.secret minimal 16 karakter");
+        } else {
+            this.secret = secret.getBytes(StandardCharsets.UTF_8);
         }
-        this.secret = secret.getBytes(StandardCharsets.UTF_8);
         this.ttlSeconds = ttlHours * 3600;
     }
 

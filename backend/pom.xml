@@ -61,7 +61,8 @@
     <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>
-      <scope>test</scope>
+      <!-- runtime: profil dev memakai H2 in-memory sehingga bisa jalan tanpa database dan tanpa secret -->
+      <scope>runtime</scope>
     </dependency>
   </dependencies>
 

@@ -2,18 +2,17 @@ package com.josjis.mkb.controller;
 
 import static com.josjis.mkb.domain.enums.RoleStaff.*;
 
-import com.josjis.mkb.domain.*;
 import com.josjis.mkb.domain.enums.*;
 import com.josjis.mkb.dto.*;
 import com.josjis.mkb.exception.*;
 import com.josjis.mkb.security.AuthInterceptor;
 import com.josjis.mkb.security.AuthPrincipal;
 import com.josjis.mkb.security.RequiresRole;
-import com.josjis.mkb.security.TokenService;
 import com.josjis.mkb.service.*;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -28,49 +27,68 @@ public class HewanController {
         this.service = service;
     }
 
-    @PostMapping
-    @RequiresRole({ADMIN, ZOOKEEPER})
-    @ResponseStatus(HttpStatus.CREATED)
-    public HewanDto.Response buat(@Valid @RequestBody HewanDto.Request req) throws EnclosureFullException {
-        return HewanDto.Response.from(service.buat(req));
-    }
-
     @GetMapping
-    @RequiresRole({ADMIN, ZOOKEEPER, DOKTER_HEWAN})
-    public List<HewanDto.Response> daftar(@RequestParam(required = false) Long idKandang) {
-        return service.daftar(idKandang).stream().map(HewanDto.Response::from).toList();
+    public List<MasterDto.HewanRes> daftar() {
+        return service.daftar().stream().map(MasterDto.HewanRes::from).toList();
     }
 
     @GetMapping("/{id}")
-    @RequiresRole({ADMIN, ZOOKEEPER, DOKTER_HEWAN})
-    public HewanDto.Response ambil(@PathVariable Long id) {
-        return HewanDto.Response.from(service.ambil(id));
+    public MasterDto.HewanRes ambil(@PathVariable Long id) {
+        return MasterDto.HewanRes.from(service.ambil(id));
+    }
+
+    /** Daftarkan hewan: spesies harus cocok dengan peruntukan kandang dan kapasitas masih ada. */
+    @PostMapping
+    @RequiresRole({ZOOKEEPER})
+    @ResponseStatus(HttpStatus.CREATED)
+    public MasterDto.HewanRes daftarkan(@Valid @RequestBody MasterDto.HewanReq r, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me)
+            throws ZooException {
+        return MasterDto.HewanRes.from(service.daftarkan(r.idSpesies(), r.idKandang(), r.namaHewan(), r.umur(), me.idStaff()));
     }
 
     @PutMapping("/{id}")
-    @RequiresRole({ADMIN, ZOOKEEPER})
-    public HewanDto.Response ubah(@PathVariable Long id, @Valid @RequestBody HewanDto.Update req) {
-        return HewanDto.Response.from(service.ubah(id, req));
-    }
-
-    /** updateStatus(): dokter hewan memperbarui kondisi kesehatan. */
-    @PutMapping("/{id}/status")
-    @RequiresRole({ADMIN, ZOOKEEPER, DOKTER_HEWAN})
-    public HewanDto.Response status(@PathVariable Long id, @Valid @RequestBody HewanDto.Status req) {
-        return HewanDto.Response.from(service.updateStatus(id, req.statusKesehatan()));
-    }
-
-    @PutMapping("/{id}/kandang")
-    @RequiresRole({ADMIN, ZOOKEEPER})
-    public HewanDto.Response pindah(@PathVariable Long id, @Valid @RequestBody HewanDto.Pindah req)
-            throws EnclosureFullException {
-        return HewanDto.Response.from(service.pindahKandang(id, req.idKandang()));
+    @RequiresRole({ZOOKEEPER})
+    public MasterDto.HewanRes ubah(@PathVariable Long id, @Valid @RequestBody MasterDto.HewanUpdate r,
+            @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) {
+        return MasterDto.HewanRes.from(service.ubah(id, r.namaHewan(), r.umur(), me.idStaff()));
     }
 
     @DeleteMapping("/{id}")
-    @RequiresRole({ADMIN, ZOOKEEPER})
+    @RequiresRole({ZOOKEEPER})
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void hapus(@PathVariable Long id) {
-        service.hapus(id);
+    public void nonaktifkan(@PathVariable Long id, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) {
+        service.nonaktifkan(id, me.idStaff());
+    }
+
+    @PostMapping("/{id}/pindah")
+    @RequiresRole({ZOOKEEPER, DOKTER_HEWAN})
+    public MasterDto.PindahRes pindah(@PathVariable Long id, @Valid @RequestBody MasterDto.PindahReq r,
+            @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) throws ZooException {
+        return MasterDto.PindahRes.from(service.pindah(id, r.idKandangTujuan(), r.alasan(), me.idStaff()));
+    }
+
+    @PutMapping("/{id}/status")
+    @RequiresRole({DOKTER_HEWAN})
+    public MasterDto.HewanRes ubahStatus(@PathVariable Long id, @Valid @RequestBody MasterDto.StatusReq r,
+            @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) throws ZooException {
+        return MasterDto.HewanRes.from(service.ubahStatus(id, r.status(), me.idStaff()));
+    }
+
+    @GetMapping("/{id}/riwayat-pindah")
+    public List<MasterDto.PindahRes> riwayatPindah(@PathVariable Long id) {
+        return service.riwayatPindah(id).stream().map(MasterDto.PindahRes::from).toList();
+    }
+
+    @PostMapping("/{id}/kondisi")
+    @RequiresRole({ZOOKEEPER})
+    @ResponseStatus(HttpStatus.CREATED)
+    public MasterDto.KondisiRes catatKondisi(@PathVariable Long id, @Valid @RequestBody MasterDto.KondisiReq r,
+            @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) {
+        return MasterDto.KondisiRes.from(service.catatKondisi(id, r.tanggal(), r.nafsuMakan(), r.perilaku(), me.idStaff()));
+    }
+
+    @GetMapping("/{id}/kondisi")
+    public List<MasterDto.KondisiRes> kondisi(@PathVariable Long id) {
+        return service.kondisi(id).stream().map(MasterDto.KondisiRes::from).toList();
     }
 }

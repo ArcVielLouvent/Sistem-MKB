@@ -13,13 +13,14 @@ import java.util.Set;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 /**
- * Kelas induk pengguna internal (INHERITANCE). Satu tabel "staff" dengan kolom diskriminator "role"
- * (SINGLE_TABLE) sesuai ERD. Subclass: Admin, Zookeeper, DokterHewan, StaffGudang.
+ * ABSTRACT class induk semua pengguna internal. Satu tabel "staff" dengan kolom diskriminator "role" (SINGLE_TABLE).
+ * Atribut private (ENCAPSULATION); passwordHash hanya bisa dipakai lewat login() dan ubahPasswordHash().
+ * Pewarisan: Admin, Zookeeper (diturunkan KoordinatorZookeeper), StafGudang (diturunkan KepalaGudang), DokterHewan.
  */
 @Entity
 @Table(name = "staff")
 @Inheritance(strategy = InheritanceType.SINGLE_TABLE)
-@DiscriminatorColumn(name = "role", discriminatorType = DiscriminatorType.STRING, length = 20)
+@DiscriminatorColumn(name = "role", discriminatorType = DiscriminatorType.STRING, length = 25)
 @AttributeOverride(name = "id", column = @Column(name = "id_staff"))
 public abstract class Staff extends BaseEntity {
 
@@ -33,6 +34,9 @@ public abstract class Staff extends BaseEntity {
     @Column(name = "password_hash", nullable = false)
     private String passwordHash;
 
+    @Column(nullable = false)
+    private boolean aktif = true;
+
     protected Staff() {
     }
 
@@ -42,28 +46,30 @@ public abstract class Staff extends BaseEntity {
         this.passwordHash = passwordHash;
     }
 
-    /** Factory: membuat subclass yang sesuai peran (POLYMORPHISM). */
+    /** Factory: membuat subclass sesuai peran (POLYMORPHISM). */
     public static Staff buat(RoleStaff role, String nama, String username, String passwordHash) {
         return switch (role) {
             case ADMIN -> new Admin(nama, username, passwordHash);
+            case KOORDINATOR_ZOOKEEPER -> new KoordinatorZookeeper(nama, username, passwordHash);
             case ZOOKEEPER -> new Zookeeper(nama, username, passwordHash);
             case DOKTER_HEWAN -> new DokterHewan(nama, username, passwordHash);
-            case STAFF_GUDANG -> new StaffGudang(nama, username, passwordHash);
+            case STAF_GUDANG -> new StafGudang(nama, username, passwordHash);
+            case KEPALA_GUDANG -> new KepalaGudang(nama, username, passwordHash);
         };
     }
 
     /** Peran dari subclass (juga nilai diskriminator). */
     public abstract RoleStaff getRole();
 
-    /** Daftar kemampuan/use case milik peran ini (diambil dari method tiap subclass di class diagram). */
+    /** Daftar kemampuan/use case milik peran ini. */
     public abstract Set<String> getHakAkses();
 
-    /** login(): true bila password cocok dengan hash. */
-    public boolean login(String passwordPolos, PasswordEncoder encoder) {
-        return passwordPolos != null && encoder.matches(passwordPolos, passwordHash);
+    /** login(): true bila akun aktif dan password cocok dengan hash. */
+    public final boolean login(String passwordPolos, PasswordEncoder encoder) {
+        return aktif && passwordPolos != null && encoder.matches(passwordPolos, passwordHash);
     }
 
-    /** logout(): API bersifat stateless (token), jadi cukup menandai sukses; klien membuang token. */
+    /** logout(): API stateless (token), jadi cukup menandai sukses; klien membuang token. */
     public boolean logout() {
         return true;
     }
@@ -78,7 +84,17 @@ public abstract class Staff extends BaseEntity {
         this.passwordHash = hashBaru;
     }
 
+    public void setAktif(boolean aktif) {
+        this.aktif = aktif;
+    }
+
+    public boolean bisaSebagai(RoleStaff peran) {
+        return getRole().bisaSebagai(peran);
+    }
+
     public String getNama() { return nama; }
 
     public String getUsername() { return username; }
+
+    public boolean isAktif() { return aktif; }
 }

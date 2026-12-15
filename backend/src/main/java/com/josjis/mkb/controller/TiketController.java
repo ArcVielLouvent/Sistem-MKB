@@ -2,18 +2,17 @@ package com.josjis.mkb.controller;
 
 import static com.josjis.mkb.domain.enums.RoleStaff.*;
 
-import com.josjis.mkb.domain.*;
 import com.josjis.mkb.domain.enums.*;
 import com.josjis.mkb.dto.*;
 import com.josjis.mkb.exception.*;
 import com.josjis.mkb.security.AuthInterceptor;
 import com.josjis.mkb.security.AuthPrincipal;
 import com.josjis.mkb.security.RequiresRole;
-import com.josjis.mkb.security.TokenService;
 import com.josjis.mkb.service.*;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -23,50 +22,58 @@ import org.springframework.web.bind.annotation.*;
 @RequiresRole({ADMIN})
 public class TiketController {
 
-    private final JenisTiketService jenisService;
-    private final TransaksiTiketService transaksiService;
+    private final TiketService service;
+    private final AuditService auditService;
 
-    public TiketController(JenisTiketService jenisService, TransaksiTiketService transaksiService) {
-        this.jenisService = jenisService;
-        this.transaksiService = transaksiService;
+    public TiketController(TiketService service, AuditService auditService) {
+        this.service = service;
+        this.auditService = auditService;
+    }
+
+    @GetMapping("/jenis-tiket")
+    public List<TiketDto.JenisRes> daftarJenis() {
+        return service.daftarJenis().stream().map(TiketDto.JenisRes::from).toList();
     }
 
     @PostMapping("/jenis-tiket")
     @ResponseStatus(HttpStatus.CREATED)
-    public TiketDto.JenisResponse buatJenis(@Valid @RequestBody TiketDto.JenisRequest req) {
-        return TiketDto.JenisResponse.from(jenisService.buat(req));
-    }
-
-    @GetMapping("/jenis-tiket")
-    public List<TiketDto.JenisResponse> daftarJenis() {
-        return jenisService.daftar().stream().map(TiketDto.JenisResponse::from).toList();
+    public TiketDto.JenisRes buatJenis(@Valid @RequestBody TiketDto.JenisReq r, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) {
+        return TiketDto.JenisRes.from(service.buatJenis(r.namaKategori(), r.hargaTiket(), me.idStaff()));
     }
 
     @PutMapping("/jenis-tiket/{id}")
-    public TiketDto.JenisResponse ubahJenis(@PathVariable Long id, @Valid @RequestBody TiketDto.JenisRequest req) {
-        return TiketDto.JenisResponse.from(jenisService.ubah(id, req));
+    public TiketDto.JenisRes ubahJenis(@PathVariable Long id, @Valid @RequestBody TiketDto.JenisUpdate r,
+            @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me) {
+        return TiketDto.JenisRes.from(service.ubahJenis(id, r.namaKategori(), r.hargaTiket(), r.aktif(), me.idStaff()));
     }
 
-    @DeleteMapping("/jenis-tiket/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void hapusJenis(@PathVariable Long id) {
-        jenisService.hapus(id);
-    }
-
+    /** POST /transaksi-tiket (hanya Admin): QR sama ditolak 409, harga tarif disalin, status TERPAKAI. */
     @PostMapping("/transaksi-tiket")
     @ResponseStatus(HttpStatus.CREATED)
-    public TiketDto.TransaksiResponse catat(@Valid @RequestBody TiketDto.CatatRequest req, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me)
-            throws TicketAlreadyUsedException {
-        return TiketDto.TransaksiResponse.from(transaksiService.catat(req, me.idStaff()));
+    public TiketDto.TransaksiRes catat(@Valid @RequestBody TiketDto.CatatReq r, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me)
+            throws ZooException {
+        return TiketDto.TransaksiRes.from(service.catat(r.idJenisTiket(), r.kodeQr(), me.idStaff()));
     }
 
     @GetMapping("/transaksi-tiket")
-    public List<TiketDto.TransaksiResponse> daftarTransaksi() {
-        return transaksiService.daftar().stream().map(TiketDto.TransaksiResponse::from).toList();
+    public List<TiketDto.TransaksiRes> daftar() {
+        return service.daftar().stream().map(TiketDto.TransaksiRes::from).toList();
     }
 
     @PostMapping("/transaksi-tiket/{id}/batal")
-    public TiketDto.TransaksiResponse batal(@PathVariable Long id) throws InvalidStateException {
-        return TiketDto.TransaksiResponse.from(transaksiService.batalkan(id));
+    public TiketDto.TransaksiRes batal(@PathVariable Long id, @RequestAttribute(AuthInterceptor.ATTR_PRINCIPAL) AuthPrincipal me)
+            throws ZooException {
+        return TiketDto.TransaksiRes.from(service.batalkan(id, me.idStaff()));
+    }
+
+    @GetMapping("/laporan")
+    public TiketDto.LaporanRes laporan(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dari,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate sampai) {
+        return TiketDto.LaporanRes.from(service.laporan(dari, sampai));
+    }
+
+    @GetMapping("/audit-log")
+    public List<TiketDto.AuditRes> audit(@RequestParam(defaultValue = "100") int limit) {
+        return auditService.terbaru(limit).stream().map(TiketDto.AuditRes::from).toList();
     }
 }

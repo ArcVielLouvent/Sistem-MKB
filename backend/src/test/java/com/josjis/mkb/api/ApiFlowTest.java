@@ -1,221 +1,331 @@
 package com.josjis.mkb.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
-/** Skenario end-to-end mengikuti use case: tiap aktor memakai tokennya sendiri. */
+/** Alur end-to-end sesuai user flow dan system flow: login, RBAC, tiket, stok, hewan, kesehatan, jadwal, pakan. */
 class ApiFlowTest extends ApiTestSupport {
 
-    private long buatStaff(String admin, String role, String username) {
-        Res r = post("/api/staff", admin,
-                Map.of("nama", "Staff " + username, "username", username, "password", "password123", "role", role));
-        assertEquals(201, r.status(), "buat staff " + username);
+    private static final AtomicInteger N = new AtomicInteger();
+
+    record Akun(long id, String token) {
+    }
+
+    private String admin() {
+        return login("admin", "admin12345");
+    }
+
+    private Akun akun(String role) {
+        String u = role.toLowerCase() + "_" + N.incrementAndGet();
+        Res r = post("/api/staff", admin(), Map.of("nama", u, "username", u, "password", "password123", "role", role));
+        assertEquals(201, r.status(), () -> String.valueOf(r.body()));
+        return new Akun(r.id(), login(u, "password123"));
+    }
+
+    private void status(int harapan, Res r) {
+        assertEquals(harapan, r.status(), () -> "body: " + r.body());
+    }
+
+    private long dibuat(Res r) {
+        status(201, r);
         return r.id();
     }
 
-    private int stok(String token, long idItem) {
-        return ((Number) get("/api/item-gudang/" + idItem, token).map().get("jumlahStok")).intValue();
+    private double angka(Object o) {
+        return ((Number) o).doubleValue();
     }
 
+    private String nama(String dasar) {
+        return dasar + "-" + N.incrementAndGet();
+    }
+
+    // ---------------------------------------------------------------- autentikasi dan RBAC
+
     @Test
-    void autentikasiDanHakAkses() {
-        assertEquals(401, get("/api/kandang", null).status());
-        assertEquals(401, get("/api/kandang", "token-ngawur").status());
+    void loginRbacDanAkunNonaktif() {
+        assertEquals(401, get("/api/hewan", null).status());
         assertEquals(401, post("/api/auth/login", null, Map.of("username", "admin", "password", "salah")).status());
-        assertEquals(400, post("/api/auth/login", null, Map.of("username", "", "password", "")).status());
+        assertEquals(401, post("/api/auth/login", null, Map.of("username", "tidak-ada", "password", "apa-saja")).status());
+        assertEquals("ADMIN", get("/api/auth/me", admin()).map().get("role"));
 
-        String admin = login("admin", "admin12345");
-        Res me = get("/api/auth/me", admin);
-        assertEquals(200, me.status());
-        assertEquals("ADMIN", me.map().get("role"));
+        Akun zk = akun("ZOOKEEPER");
+        Akun ko = akun("KOORDINATOR_ZOOKEEPER");
+        status(403, get("/api/staff", zk.token()));
+        status(200, get("/api/staff", ko.token()));
+        status(403, post("/api/spesies", zk.token(), Map.of("namaSpesies", nama("X"), "kategori", "K", "jenisPakan", "P")));
+        status(400, post("/api/staff", admin(), Map.of("nama", "x", "username", "pendek", "password", "123", "role", "ADMIN")));
 
-        buatStaff(admin, "ZOOKEEPER", "zk-rbac");
-        String zk = login("zk-rbac", "password123");
-        assertEquals(403, get("/api/laporan", zk).status());
-        assertEquals(403, get("/api/staff", zk).status());
-        assertEquals(200, get("/api/kandang", zk).status());
-        assertEquals(200, get("/api/laporan", admin).status());
+        // ganti peran: Zookeeper -> Kepala Gudang
+        Res ubah = put("/api/staff/" + zk.id(), admin(), Map.of("nama", "Baru", "role", "KEPALA_GUDANG"));
+        status(200, ubah);
+        assertEquals("KEPALA_GUDANG", ubah.map().get("role"));
 
-        // username ganda
-        Res dobel = post("/api/staff", admin, Map.of("nama", "X", "username", "zk-rbac", "password", "password123",
-                "role", "ZOOKEEPER"));
-        assertEquals(409, dobel.status());
-        // validasi
-        assertEquals(400, post("/api/staff", admin, Map.of("nama", "X", "username", "ab", "password", "1",
-                "role", "ZOOKEEPER")).status());
+        // nonaktifkan: token lama langsung tidak berlaku, login ditolak
+        status(200, put("/api/staff/" + ko.id() + "/aktif", admin(), Map.of("aktif", false)));
+        assertEquals(401, get("/api/auth/me", ko.token()).status());
+        status(409, put("/api/staff/" + 1 + "/aktif", admin(), Map.of("aktif", false)));
     }
 
-    @Test
-    void kandangHewanDanKapasitas() {
-        String admin = login("admin", "admin12345");
-        buatStaff(admin, "ZOOKEEPER", "zk-kandang");
-        String zk = login("zk-kandang", "password123");
-
-        Res kandang = post("/api/kandang", zk, Map.of("zona", "Reptil", "kapasitasMaks", 1, "statusKebersihan", "BERSIH"));
-        assertEquals(201, kandang.status());
-        long idKandang = kandang.id();
-
-        Res h1 = post("/api/hewan", zk, Map.of("idKandang", idKandang, "namaHewan", "Komodo", "spesies", "Varanus",
-                "umur", 8));
-        assertEquals(201, h1.status());
-        assertEquals("SEHAT", h1.map().get("statusKesehatan"));
-
-        Res h2 = post("/api/hewan", zk, Map.of("idKandang", idKandang, "namaHewan", "Iguana", "spesies", "Iguana",
-                "umur", 2));
-        assertEquals(409, h2.status());
-
-        Res k = get("/api/kandang/" + idKandang, zk);
-        assertEquals(1, ((Number) k.map().get("jumlahHewan")).intValue());
-        assertEquals(0, ((Number) k.map().get("sisaKapasitas")).intValue());
-
-        Res kapasitasKecil = put("/api/kandang/" + idKandang, zk,
-                Map.of("zona", "Reptil", "kapasitasMaks", 1, "statusKebersihan", "KOTOR"));
-        assertEquals(200, kapasitasKecil.status());
-        assertEquals(404, get("/api/hewan/999999", zk).status());
-    }
+    // ---------------------------------------------------------------- tiket loket
 
     @Test
-    void pakanMemotongStokDanTransaksiDibatalkanBilaStokKurang() {
-        String admin = login("admin", "admin12345");
-        long idZk = buatStaff(admin, "ZOOKEEPER", "zk-pakan");
-        buatStaff(admin, "STAFF_GUDANG", "gd-pakan");
-        String zk = login("zk-pakan", "password123");
-        String gd = login("gd-pakan", "password123");
-
-        long pakan = post("/api/item-gudang", gd,
-                Map.of("namaItem", "Daging", "jenisItem", "PAKAN", "jumlahStok", 10, "satuan", "kg")).id();
-        long kandang = post("/api/kandang", zk, Map.of("zona", "Savana", "kapasitasMaks", 3, "statusKebersihan", "BERSIH")).id();
-        long hewan = post("/api/hewan", zk, Map.of("idKandang", kandang, "namaHewan", "Simba", "spesies", "Singa",
-                "umur", 5)).id();
-
-        // hanya Staff Gudang yang mengelola stok
-        assertEquals(403, post("/api/item-gudang/" + pakan + "/stok-masuk", zk, Map.of("jumlah", 1)).status());
-        assertEquals(15, ((Number) post("/api/item-gudang/" + pakan + "/stok-masuk", gd, Map.of("jumlah", 5))
-                .map().get("jumlahStok")).intValue());
-
-        Res jadwal = post("/api/pemberian-pakan", zk, Map.of("idHewan", hewan, "idItem", pakan, "idStaff", idZk,
-                "waktuPakan", "2026-12-08T10:00:00", "jumlahPakan", 4));
-        assertEquals(201, jadwal.status());
-        assertEquals("TERJADWAL", jadwal.map().get("status"));
-        assertEquals(15, stok(gd, pakan));
-
-        assertEquals(200, post("/api/pemberian-pakan/" + jadwal.id() + "/selesai", zk, null).status());
-        assertEquals(11, stok(gd, pakan));
-        // tidak bisa diselesaikan dua kali, stok tidak berubah
-        assertEquals(409, post("/api/pemberian-pakan/" + jadwal.id() + "/selesai", zk, null).status());
-        assertEquals(11, stok(gd, pakan));
-
-        // stok kurang -> 409 dan stok tetap
-        Res besar = post("/api/pemberian-pakan", zk, Map.of("idHewan", hewan, "idItem", pakan, "idStaff", idZk,
-                "waktuPakan", "2026-12-08T16:00:00", "jumlahPakan", 100));
-        assertEquals(409, post("/api/pemberian-pakan/" + besar.id() + "/selesai", zk, null).status());
-        assertEquals(11, stok(gd, pakan));
-
-        // log: stok awal (MASUK 10), tambah (MASUK 5), pakan (KELUAR 4)
-        List<Map<String, Object>> log = get("/api/item-gudang/" + pakan + "/log", gd).list();
-        assertEquals(3, log.size());
-
-        // staff pemberi harus Zookeeper, item harus pakan
-        long obat = post("/api/item-gudang", gd,
-                Map.of("namaItem", "Vitamin", "jenisItem", "OBAT", "jumlahStok", 5, "satuan", "botol")).id();
-        assertEquals(409, post("/api/pemberian-pakan", zk, Map.of("idHewan", hewan, "idItem", obat, "idStaff", idZk,
-                "waktuPakan", "2026-12-08T10:00:00", "jumlahPakan", 1)).status());
-    }
-
-    @Test
-    void rekamMedisMemotongStokObatDanRollbackBilaKurang() {
-        String admin = login("admin", "admin12345");
-        buatStaff(admin, "ZOOKEEPER", "zk-medis");
-        buatStaff(admin, "DOKTER_HEWAN", "drh-medis");
-        buatStaff(admin, "STAFF_GUDANG", "gd-medis");
-        String zk = login("zk-medis", "password123");
-        String drh = login("drh-medis", "password123");
-        String gd = login("gd-medis", "password123");
-
-        long obat = post("/api/item-gudang", gd,
-                Map.of("namaItem", "Amoxicillin", "jenisItem", "OBAT", "jumlahStok", 5, "satuan", "strip")).id();
-        long kandang = post("/api/kandang", zk, Map.of("zona", "Hutan", "kapasitasMaks", 2, "statusKebersihan", "BERSIH")).id();
-        long hewan = post("/api/hewan", zk, Map.of("idKandang", kandang, "namaHewan", "Rimba", "spesies", "Harimau",
-                "umur", 6)).id();
-
-        // hanya dokter
-        assertEquals(403, post("/api/rekam-medis", zk, Map.of("idHewan", hewan, "diagnosis", "x", "tindakan", "y")).status());
-
-        Res ok = post("/api/rekam-medis", drh, Map.of("idHewan", hewan, "diagnosis", "Infeksi", "tindakan", "Antibiotik",
-                "statusKesehatanBaru", "SAKIT",
-                "obat", List.of(Map.of("idItem", obat, "dosis", "2x sehari", "jumlahObat", 2))));
-        assertEquals(201, ok.status());
-        assertEquals(1, ((List<?>) ok.map().get("obat")).size());
-        assertEquals(3, stok(gd, obat));
-        assertEquals("SAKIT", get("/api/hewan/" + hewan, zk).map().get("statusKesehatan"));
-
-        // obat melebihi stok: seluruh rekam medis dibatalkan
-        Res gagal = post("/api/rekam-medis", drh, Map.of("idHewan", hewan, "diagnosis", "Lanjut", "tindakan", "Obat",
-                "obat", List.of(Map.of("idItem", obat, "dosis", "3x", "jumlahObat", 99))));
-        assertEquals(409, gagal.status());
-        assertEquals(3, stok(gd, obat));
-        assertEquals(1, get("/api/rekam-medis?idHewan=" + hewan, drh).list().size());
-
-        // item pakan tidak boleh dipakai sebagai obat
-        long pakan = post("/api/item-gudang", gd,
-                Map.of("namaItem", "Daging", "jenisItem", "PAKAN", "jumlahStok", 5, "satuan", "kg")).id();
-        assertEquals(409, post("/api/rekam-medis", drh, Map.of("idHewan", hewan, "diagnosis", "z", "tindakan", "z",
-                "obat", List.of(Map.of("idItem", pakan, "dosis", "1", "jumlahObat", 1)))).status());
-        assertEquals(1, get("/api/rekam-medis?idHewan=" + hewan, drh).list().size());
-    }
-
-    @Test
-    void tiketLaporanDanPembatalan() {
-        String admin = login("admin", "admin12345");
-        long jenis = post("/api/jenis-tiket", admin,
-                Map.of("namaKategori", "Dewasa", "hargaTiket", 50000, "keterangan", "Umum")).id();
-
-        Res t1 = post("/api/transaksi-tiket", admin, Map.of("idJenisTiket", jenis, "kodeQr", "QR-FLOW-1"));
-        assertEquals(201, t1.status());
+    void alurTiketLoketQrUnikHargaDisalinDanLaporan() {
+        String kategori = nama("Dewasa");
+        long jenis = dibuat(post("/api/jenis-tiket", admin(), Map.of("namaKategori", kategori, "hargaTiket", 50000)));
+        String qr1 = nama("QR");
+        String qr2 = nama("QR");
+        Res t1 = post("/api/transaksi-tiket", admin(), Map.of("idJenisTiket", jenis, "kodeQr", qr1));
+        status(201, t1);
         assertEquals("TERPAKAI", t1.map().get("statusTiket"));
-        assertNotNull(t1.map().get("waktuScan"));
+        assertEquals(50000.0, angka(t1.map().get("hargaSatuan")));
+        status(409, post("/api/transaksi-tiket", admin(), Map.of("idJenisTiket", jenis, "kodeQr", qr1)));
+        status(403, post("/api/transaksi-tiket", akun("ZOOKEEPER").token(), Map.of("idJenisTiket", jenis, "kodeQr", nama("QR"))));
 
-        // kode QR sama tidak boleh dipindai dua kali
-        assertEquals(409, post("/api/transaksi-tiket", admin, Map.of("idJenisTiket", jenis, "kodeQr", "QR-FLOW-1")).status());
-        assertEquals(201, post("/api/transaksi-tiket", admin, Map.of("idJenisTiket", jenis, "kodeQr", "QR-FLOW-2")).status());
+        status(200, put("/api/jenis-tiket/" + jenis, admin(), Map.of("namaKategori", kategori, "hargaTiket", 60000, "aktif", true)));
+        Res t2 = post("/api/transaksi-tiket", admin(), Map.of("idJenisTiket", jenis, "kodeQr", qr2));
+        status(201, t2);
+        assertEquals(60000.0, angka(t2.map().get("hargaSatuan")));
 
-        Map<String, Object> laporan = get("/api/laporan", admin).map();
-        assertTrue(((Number) laporan.get("jumlahPengunjung")).longValue() >= 2);
-        double totalSebelum = ((Number) laporan.get("totalPendapatan")).doubleValue();
-        assertTrue(totalSebelum >= 100000);
+        Res laporan = get("/api/laporan", admin());
+        status(200, laporan);
+        Map<String, Object> baris = ((List<Map<String, Object>>) (Object) laporan.map().get("perKategori")).stream()
+                .filter(b -> kategori.equals(b.get("kategori"))).findFirst().orElseThrow();
+        assertEquals(2, ((Number) baris.get("jumlah")).intValue());
+        assertEquals(110000.0, angka(baris.get("pendapatan")));
 
-        // batalkan satu tiket: pendapatan turun 50000, dan tidak bisa dibatalkan dua kali
-        assertEquals(200, post("/api/transaksi-tiket/" + t1.id() + "/batal", admin, null).status());
-        assertEquals(409, post("/api/transaksi-tiket/" + t1.id() + "/batal", admin, null).status());
-        double totalSesudah = ((Number) get("/api/laporan", admin).map().get("totalPendapatan")).doubleValue();
-        assertEquals(totalSebelum - 50000, totalSesudah, 0.001);
+        status(200, post("/api/transaksi-tiket/" + t1.id() + "/batal", admin(), null));
+        status(409, post("/api/transaksi-tiket/" + t1.id() + "/batal", admin(), null));
+        Res laporan2 = get("/api/laporan", admin());
+        Map<String, Object> baris2 = ((List<Map<String, Object>>) (Object) laporan2.map().get("perKategori")).stream()
+                .filter(b -> kategori.equals(b.get("kategori"))).findFirst().orElseThrow();
+        assertEquals(60000.0, angka(baris2.get("pendapatan")));
 
-        // perubahan tarif tidak mengubah harga transaksi lama
-        assertEquals(200, put("/api/jenis-tiket/" + jenis, admin,
-                Map.of("namaKategori", "Dewasa", "hargaTiket", 70000, "keterangan", "Naik")).status());
-        double totalTarifBaru = ((Number) get("/api/laporan", admin).map().get("totalPendapatan")).doubleValue();
-        assertEquals(totalSesudah, totalTarifBaru, 0.001);
+        Res audit = get("/api/audit-log?limit=500", admin());
+        assertTrue(audit.list().stream().anyMatch(a -> String.valueOf(a.get("aksi")).contains("CATAT_TIKET " + qr1)));
+        status(403, get("/api/audit-log", akun("STAF_GUDANG").token()));
+    }
 
-        assertEquals(400, get("/api/laporan?dari=2026-12-10&sampai=2026-12-01", admin).status());
+    // ---------------------------------------------------------------- permintaan stok
+
+    @Test
+    void alurPermintaanPakanSampaiPengembalianDenganStokDanLog() {
+        Akun gudang = akun("STAF_GUDANG");
+        Akun kepala = akun("KEPALA_GUDANG");
+        Akun zk = akun("ZOOKEEPER");
+        Akun ko = akun("KOORDINATOR_ZOOKEEPER");
+        long item = dibuat(post("/api/item-gudang", gudang.token(), Map.of("jenis", "PAKAN", "namaItem", nama("Daging"), "satuan", "kg",
+                "stokAwal", 10, "ambangMinimum", 2)));
+
+        long p = dibuat(post("/api/permintaan/pakan", zk.token(), Map.of("items", List.of(Map.of("idItem", item, "jumlah", 4)))));
+        status(403, put("/api/permintaan/" + p + "/setuju", zk.token(), null));
+        status(409, put("/api/permintaan/" + p + "/setuju", kepala.token(), null));
+        status(409, post("/api/permintaan/" + p + "/serahkan", gudang.token(), null));
+        status(200, put("/api/permintaan/" + p + "/setuju", ko.token(), null));
+        status(403, post("/api/permintaan/" + p + "/serahkan", zk.token(), null));
+
+        Res serah = post("/api/permintaan/" + p + "/serahkan", gudang.token(), null);
+        status(200, serah);
+        assertEquals("DISERAHKAN", serah.map().get("status"));
+        assertEquals(6.0, angka(get("/api/item-gudang/" + item, zk.token()).map().get("jumlahStok")));
+
+        status(200, post("/api/permintaan/" + p + "/terima", zk.token(), null));
+        status(200, post("/api/permintaan/" + p + "/kembalikan", zk.token(), Map.of("sisa", Map.of(String.valueOf(item), 1.5))));
+        Res selesai = post("/api/permintaan/" + p + "/terima-kembali", gudang.token(), null);
+        status(200, selesai);
+        assertEquals("SELESAI", selesai.map().get("status"));
+        assertEquals(7.5, angka(get("/api/item-gudang/" + item, zk.token()).map().get("jumlahStok")));
+
+        Res log = get("/api/log-stok?idItem=" + item, kepala.token());
+        status(200, log);
+        assertEquals(3, log.list().size());
+        status(403, get("/api/log-stok", gudang.token()));
+
+        // stok tidak cukup: 409 dan stok tidak berubah (rollback)
+        long besar = dibuat(post("/api/permintaan/pakan", zk.token(), Map.of("items", List.of(Map.of("idItem", item, "jumlah", 100)))));
+        status(200, put("/api/permintaan/" + besar + "/setuju", ko.token(), null));
+        status(409, post("/api/permintaan/" + besar + "/serahkan", gudang.token(), null));
+        assertEquals(7.5, angka(get("/api/item-gudang/" + item, zk.token()).map().get("jumlahStok")));
+
+        // tolak wajib beralasan
+        long tolak = dibuat(post("/api/permintaan/pakan", zk.token(), Map.of("items", List.of(Map.of("idItem", item, "jumlah", 1)))));
+        status(400, put("/api/permintaan/" + tolak + "/tolak", ko.token(), Map.of("alasan", " ")));
+        Res ditolak = put("/api/permintaan/" + tolak + "/tolak", ko.token(), Map.of("alasan", "belum perlu"));
+        status(200, ditolak);
+        assertEquals("DITOLAK", ditolak.map().get("status"));
     }
 
     @Test
-    void jadwalStaffHanyaUntukZookeeperDanTidakBolehGanda() {
-        String admin = login("admin", "admin12345");
-        long zk = buatStaff(admin, "ZOOKEEPER", "zk-jadwal");
-        long drh = buatStaff(admin, "DOKTER_HEWAN", "drh-jadwal");
-        long kandang = post("/api/kandang", admin, Map.of("zona", "Burung", "kapasitasMaks", 5, "statusKebersihan", "BERSIH")).id();
+    void stokMenipisDanPermintaanObatDenganBarangSalahJenis() {
+        Akun gudang = akun("STAF_GUDANG");
+        Akun dokter = akun("DOKTER_HEWAN");
+        String nm = nama("Pakan tipis");
+        long tipis = dibuat(post("/api/item-gudang", gudang.token(), Map.of("jenis", "PAKAN", "namaItem", nm, "satuan", "kg",
+                "stokAwal", 1, "ambangMinimum", 5)));
+        Res menipis = get("/api/item-gudang/menipis", dokter.token());
+        status(200, menipis);
+        assertTrue(menipis.list().stream().anyMatch(i -> nm.equals(i.get("namaItem"))));
+        status(409, post("/api/permintaan/obat", dokter.token(), Map.of("items", List.of(Map.of("idItem", tipis, "jumlah", 1)))));
+        status(403, post("/api/permintaan/pakan", dokter.token(), Map.of("items", List.of(Map.of("idItem", tipis, "jumlah", 1)))));
+    }
 
-        Map<String, Object> body = Map.of("idStaff", zk, "idKandang", kandang, "tanggal", "2026-12-09", "shift", "PAGI");
-        assertEquals(201, post("/api/jadwal-staff", admin, body).status());
-        assertEquals(409, post("/api/jadwal-staff", admin, body).status());
-        assertEquals(409, post("/api/jadwal-staff", admin,
-                Map.of("idStaff", drh, "idKandang", kandang, "tanggal", "2026-12-09", "shift", "PAGI")).status());
-        assertEquals(1, get("/api/jadwal-staff?idStaff=" + zk, admin).list().size());
+    // ---------------------------------------------------------------- hewan dan kesehatan
+
+    @Test
+    void alurHewanKandangRekamMedisDanKarantina() {
+        Akun zk = akun("ZOOKEEPER");
+        Akun ko = akun("KOORDINATOR_ZOOKEEPER");
+        Akun dokter = akun("DOKTER_HEWAN");
+        long singa = dibuat(post("/api/spesies", admin(), Map.of("namaSpesies", nama("Singa"), "kategori", "Mamalia", "jenisPakan", "Daging")));
+        long gajah = dibuat(post("/api/spesies", admin(), Map.of("namaSpesies", nama("Gajah"), "kategori", "Mamalia", "jenisPakan", "Tumbuhan")));
+        long kSinga = dibuat(post("/api/kandang", ko.token(), Map.of("kode", nama("S"), "zona", "A", "kapasitasMaks", 1, "tipe", "REGULER", "idSpesies", singa)));
+        String kodeKarantina = nama("Q");
+        long kQ = dibuat(post("/api/kandang", ko.token(), Map.of("kode", kodeKarantina, "zona", "Klinik", "kapasitasMaks", 1, "tipe", "KARANTINA", "idSpesies", singa)));
+        long kGajah = dibuat(post("/api/kandang", ko.token(), Map.of("kode", nama("G"), "zona", "B", "kapasitasMaks", 2, "tipe", "REGULER", "idSpesies", gajah)));
+        status(403, post("/api/kandang", zk.token(), Map.of("kode", nama("X"), "zona", "A", "kapasitasMaks", 1, "tipe", "REGULER", "idSpesies", singa)));
+
+        status(409, post("/api/hewan", zk.token(), Map.of("idSpesies", gajah, "idKandang", kSinga, "namaHewan", "Salah", "umur", 3)));
+        long simba = dibuat(post("/api/hewan", zk.token(), Map.of("idSpesies", singa, "idKandang", kSinga, "namaHewan", "Simba", "umur", 5)));
+        status(409, post("/api/hewan", zk.token(), Map.of("idSpesies", singa, "idKandang", kSinga, "namaHewan", "Nala", "umur", 4)));
+        long dumbo = dibuat(post("/api/hewan", zk.token(), Map.of("idSpesies", gajah, "idKandang", kGajah, "namaHewan", "Dumbo", "umur", 9)));
+
+        // dokter belum punya spesialisasi
+        status(409, put("/api/hewan/" + simba + "/status", dokter.token(), Map.of("status", "SAKIT")));
+        status(200, put("/api/staff/" + dokter.id() + "/spesialisasi", admin(), Map.of("idSpesies", List.of(singa))));
+        status(200, put("/api/hewan/" + simba + "/status", dokter.token(), Map.of("status", "SAKIT")));
+        status(409, post("/api/rekam-medis", dokter.token(), Map.of("idHewan", dumbo, "jenis", "PERIKSA", "diagnosis", "flu", "tindakan", "istirahat")));
+        status(400, post("/api/rekam-medis", dokter.token(), Map.of("idHewan", simba, "jenis", "VAKSIN", "diagnosis", "rutin", "tindakan", "suntik")));
+
+        Res rekam = post("/api/rekam-medis", dokter.token(), Map.of("idHewan", simba, "jenis", "PERIKSA", "diagnosis", "virus", "tindakan",
+                "isolasi", "statusBaru", "MENULAR"));
+        status(201, rekam);
+        assertEquals(true, rekam.map().get("sarankanKarantina"));
+        assertEquals("MENULAR", rekam.map().get("statusHewan"));
+        Res vaksin = post("/api/rekam-medis", dokter.token(), Map.of("idHewan", simba, "jenis", "VAKSIN", "namaVaksin", "Rabies", "diagnosis", "rutin",
+                "tindakan", "suntik"));
+        status(201, vaksin);
+        assertEquals("Rabies", vaksin.map().get("namaVaksin"));
+        assertEquals(2, get("/api/rekam-medis?idHewan=" + simba, dokter.token()).list().size());
+
+        // dokter hanya boleh memindahkan ke karantina
+        status(403, post("/api/hewan/" + simba + "/pindah", dokter.token(), Map.of("idKandangTujuan", kSinga)));
+        Res pindah = post("/api/hewan/" + simba + "/pindah", dokter.token(), Map.of("idKandangTujuan", kQ, "alasan", "menular"));
+        status(200, pindah);
+        assertEquals(kodeKarantina, pindah.map().get("kandangTujuan"));
+        assertEquals(1, get("/api/hewan/" + simba + "/riwayat-pindah", zk.token()).list().size());
+        assertEquals(1.0, angka(get("/api/kandang/" + kSinga, zk.token()).map().get("sisaKapasitas")));
+
+        status(201, post("/api/kandang/" + kSinga + "/kebersihan", zk.token(), Map.of("kondisi", "KOTOR")));
+        status(201, post("/api/hewan/" + simba + "/kondisi", zk.token(), Map.of("nafsuMakan", "menurun", "perilaku", "lesu")));
+        status(403, post("/api/hewan/" + simba + "/kondisi", dokter.token(), Map.of("nafsuMakan", "x", "perilaku", "y")));
+    }
+
+    // ---------------------------------------------------------------- jadwal jaga
+
+    @Test
+    void alurJadwalJagaValidasiBentrokDanTukarShift() {
+        Akun ko = akun("KOORDINATOR_ZOOKEEPER");
+        Akun zk = akun("ZOOKEEPER");
+        Akun dokter = akun("DOKTER_HEWAN");
+        Map<String, Object> jadwalZk = Map.of("idStaff", zk.id(), "tanggal", "2030-01-10", "shift", "PAGI");
+        long j = dibuat(post("/api/jadwal-jaga", ko.token(), jadwalZk));
+        status(409, post("/api/jadwal-jaga", ko.token(), jadwalZk));
+        status(403, post("/api/jadwal-jaga", ko.token(), Map.of("idStaff", dokter.id(), "tanggal", "2030-01-10", "shift", "PAGI")));
+        status(201, post("/api/jadwal-jaga", admin(), Map.of("idStaff", dokter.id(), "tanggal", "2030-01-10", "shift", "PAGI")));
+        status(403, post("/api/jadwal-jaga", admin(), Map.of("idStaff", zk.id(), "tanggal", "2030-01-11", "shift", "PAGI")));
+        status(403, post("/api/jadwal-jaga", zk.token(), jadwalZk));
+
+        assertEquals(1, get("/api/jadwal-jaga/saya", zk.token()).list().size());
+        assertEquals(1, get("/api/jadwal-jaga/saya", dokter.token()).list().size());
+
+        long tukar = dibuat(post("/api/tukar-shift", zk.token(), Map.of("idJadwal", j)));
+        status(409, post("/api/tukar-shift", zk.token(), Map.of("idJadwal", j)));
+        status(403, put("/api/tukar-shift/" + tukar + "/setuju", zk.token(), null));
+        Res setuju = put("/api/tukar-shift/" + tukar + "/setuju", ko.token(), null);
+        status(200, setuju);
+        assertEquals("DISETUJUI", setuju.map().get("status"));
+        assertEquals(true, get("/api/jadwal-jaga/saya", zk.token()).list().get(0).get("dibebaskan"));
+        status(409, put("/api/tukar-shift/" + tukar + "/tolak", ko.token(), null));
+    }
+
+    // ---------------------------------------------------------------- tugas makan harian
+
+    @Test
+    void alurTugasMakanDibuatDariTemplateDanHanyaDiberikanZookeeperAreaItu() {
+        Akun ko = akun("KOORDINATOR_ZOOKEEPER");
+        Akun zkA = akun("ZOOKEEPER");
+        Akun zkB = akun("ZOOKEEPER");
+        Akun gudang = akun("STAF_GUDANG");
+        long spesies = dibuat(post("/api/spesies", admin(), Map.of("namaSpesies", nama("Harimau"), "kategori", "Mamalia", "jenisPakan", "Daging")));
+        long kandang = dibuat(post("/api/kandang", ko.token(), Map.of("kode", nama("H"), "zona", "A", "kapasitasMaks", 3, "tipe", "REGULER", "idSpesies", spesies)));
+        dibuat(post("/api/hewan", zkA.token(), Map.of("idSpesies", spesies, "idKandang", kandang, "namaHewan", "Raja", "umur", 6)));
+        long pakan = dibuat(post("/api/item-gudang", gudang.token(), Map.of("jenis", "PAKAN", "namaItem", nama("Ayam"), "satuan", "kg",
+                "stokAwal", 20, "ambangMinimum", 2)));
+        long obat = dibuat(post("/api/item-gudang", gudang.token(), Map.of("jenis", "OBAT", "namaItem", nama("Vitamin"), "satuan", "btl",
+                "stokAwal", 5, "ambangMinimum", 1)));
+
+        status(400, post("/api/template-makan", ko.token(), Map.of("idSpesies", spesies, "idItem", obat, "jamMakan", "08:00", "takaranPerEkor", 2.5)));
+        status(403, post("/api/template-makan", zkA.token(), Map.of("idSpesies", spesies, "idItem", pakan, "jamMakan", "08:00", "takaranPerEkor", 2.5)));
+        dibuat(post("/api/template-makan", ko.token(), Map.of("idSpesies", spesies, "idItem", pakan, "jamMakan", "08:00", "takaranPerEkor", 2.5)));
+        dibuat(post("/api/penugasan-area", ko.token(), Map.of("idStaff", zkA.id(), "idSpesies", spesies)));
+        status(409, post("/api/penugasan-area", ko.token(), Map.of("idStaff", gudang.id(), "idSpesies", spesies)));
+
+        Res gen = post("/api/tugas-makan/generate?tanggal=2030-02-01", ko.token(), null);
+        status(200, gen);
+        assertEquals(1, ((Number) gen.map().get("tugasBaru")).intValue());
+        assertEquals(0, ((Number) post("/api/tugas-makan/generate?tanggal=2030-02-01", ko.token(), null).map().get("tugasBaru")).intValue());
+
+        Res tugasA = get("/api/tugas-makan?tanggal=2030-02-01", zkA.token());
+        assertEquals(1, tugasA.list().size());
+        assertEquals(0, get("/api/tugas-makan?tanggal=2030-02-01", zkB.token()).list().size());
+        long idTugas = ((Number) tugasA.list().get(0).get("id")).longValue();
+
+        status(409, post("/api/tugas-makan/" + idTugas + "/beri", zkB.token(), Map.of("jumlahDiberikan", 2.5, "sisa", 0)));
+        status(400, post("/api/tugas-makan/" + idTugas + "/beri", zkA.token(), Map.of("jumlahDiberikan", 1, "sisa", 2)));
+        Res beri = post("/api/tugas-makan/" + idTugas + "/beri", zkA.token(), Map.of("jumlahDiberikan", 2.5, "sisa", 0.5));
+        status(200, beri);
+        assertEquals("SELESAI", beri.map().get("status"));
+        status(409, post("/api/tugas-makan/" + idTugas + "/beri", zkA.token(), Map.of("jumlahDiberikan", 2.5, "sisa", 0)));
+
+        Res laporan = get("/api/laporan-harian?tanggal=2030-02-01", ko.token());
+        status(200, laporan);
+        assertEquals(1, ((Number) laporan.map().get("selesai")).intValue());
+        status(403, get("/api/laporan-harian?tanggal=2030-02-01", zkA.token()));
+    }
+
+    // ---------------------------------------------------------------- pengadaan dan opname
+
+    @Test
+    void alurPengadaanDanStokOpname() {
+        Akun gudang = akun("STAF_GUDANG");
+        Akun kepala = akun("KEPALA_GUDANG");
+        long item = dibuat(post("/api/item-gudang", gudang.token(), Map.of("jenis", "OBAT", "namaItem", nama("Obat"), "satuan", "btl",
+                "stokAwal", 2, "ambangMinimum", 5, "kadaluarsa", "2099-01-01")));
+
+        long adaan = dibuat(post("/api/pengadaan", gudang.token(), Map.of("items", List.of(Map.of("idItem", item, "jumlah", 10)))));
+        status(403, put("/api/pengadaan/" + adaan + "/setuju", gudang.token(), null));
+        status(409, post("/api/pengadaan/" + adaan + "/terima", gudang.token(), null));
+        status(200, put("/api/pengadaan/" + adaan + "/setuju", kepala.token(), null));
+        Res terima = post("/api/pengadaan/" + adaan + "/terima", gudang.token(), null);
+        status(200, terima);
+        assertEquals("DITERIMA", terima.map().get("status"));
+        assertEquals(12.0, angka(get("/api/item-gudang/" + item, gudang.token()).map().get("jumlahStok")));
+
+        long adaanKepala = dibuat(post("/api/pengadaan", kepala.token(), Map.of("items", List.of(Map.of("idItem", item, "jumlah", 1)))));
+        status(409, put("/api/pengadaan/" + adaanKepala + "/setuju", kepala.token(), null));
+
+        long opname = dibuat(post("/api/stok-opname", gudang.token(), Map.of("hitungan", List.of(Map.of("idItem", item, "jumlah", 10)))));
+        status(403, post("/api/stok-opname/" + opname + "/periksa", gudang.token(), Map.of("alasan", Map.of())));
+        status(409, post("/api/stok-opname/" + opname + "/periksa", kepala.token(), Map.of("alasan", Map.of())));
+        Res periksa = post("/api/stok-opname/" + opname + "/periksa", kepala.token(), Map.of("alasan", Map.of(String.valueOf(item), "botol pecah")));
+        status(200, periksa);
+        assertEquals("DIPERIKSA", periksa.map().get("status"));
+        assertEquals(10.0, angka(get("/api/item-gudang/" + item, gudang.token()).map().get("jumlahStok")));
+        assertFalse(get("/api/log-stok?idItem=" + item, kepala.token()).list().isEmpty());
     }
 }

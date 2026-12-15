@@ -1,17 +1,13 @@
 spring:
   application:
     name: sistem-mkb
-  datasource:
-    # Neon    : jdbc:postgresql://<endpoint>.neon.tech/<db>?sslmode=require
-    # Supabase: jdbc:postgresql://<host>:5432/postgres?sslmode=require
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/mkb}
-    username: ${DATABASE_USERNAME:mkb}
-    password: ${DATABASE_PASSWORD:mkb}
-  # Skema dikelola lewat src/main/resources/db/schema.sql (dijalankan sekali di database; lihat docs/DATABASE.md).
-  # Hibernate hanya memvalidasi bahwa entity cocok dengan skema tersebut.
+  profiles:
+    # Tanpa konfigurasi apa pun aplikasi jalan di profil "dev" (H2 in-memory + data contoh): tanpa database, tanpa secret.
+    default: dev
   jpa:
     hibernate:
-      ddl-auto: ${JPA_DDL_AUTO:validate}
+      # Skema dikelola lewat src/main/resources/db/schema.sql; Hibernate hanya memvalidasi bahwa entity cocok.
+      ddl-auto: validate
     # true supaya DTO boleh membaca relasi lazy di controller (cukup untuk skala tubes)
     open-in-view: true
 
@@ -20,11 +16,12 @@ server:
 
 app:
   auth:
-    # WAJIB diisi lewat env AUTH_SECRET (minimal 16 karakter). Tidak ada nilai bawaan agar tidak lupa diganti.
+    # Boleh kosong: kunci acak dibuat per proses (token hilang saat restart). Untuk staging/produksi isi AUTH_SECRET (min 16 karakter).
     secret: ${AUTH_SECRET:}
     ttl-hours: ${AUTH_TTL_HOURS:12}
   seed:
-    # Akun admin pertama; hanya dibuat saat tabel staff kosong.
+    demo: false
+    # Akun admin awal; hanya dibuat saat tabel staff kosong. Bila kosong, dibuat admin dengan password acak yang dicetak SEKALI di log.
     admin-username: ${ADMIN_USERNAME:}
     admin-password: ${ADMIN_PASSWORD:}
   cors:
