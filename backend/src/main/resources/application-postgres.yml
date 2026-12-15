@@ -1,0 +1,11 @@
+# Profil Postgres sungguhan (Neon, Supabase, atau Docker). Kredensial dibaca dari environment, tidak pernah dari file repo.
+# Untuk Neon, jangan salin kredensial manual: jalankan scripts/dev-neon.sh (atau .ps1) yang mengambilnya lewat login OAuth.
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/mkb}
+    username: ${DATABASE_USERNAME:mkb}
+    password: ${DATABASE_PASSWORD:mkb}
+  sql:
+    init:
+      # Skema dijalankan sekali di database (lihat docs/DATABASE.md); aplikasi tidak mengubah skema.
+      mode: never

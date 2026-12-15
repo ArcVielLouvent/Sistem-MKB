@@ -1,8 +1,18 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:mkb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    url: jdbc:h2:mem:mkbtest;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
-  jpa:
-    hibernate:
-      ddl-auto: create-drop
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+
+app:
+  auth:
+    secret: kunci-rahasia-khusus-tes-minimal-16
+    ttl-hours: 1
+  seed:
+    demo: false
+    admin-username: admin
+    admin-password: admin12345

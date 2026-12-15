@@ -25,17 +25,16 @@ JDK 21, Maven 3.9+, Node 22+, dan database Postgres (Neon/Supabase atau Docker).
 
 ## Mulai cepat
 
-1. **Database** — ikuti `docs/DATABASE.md` (Neon/Supabase), atau jalankan Postgres lokal: `docker compose up db`.
-2. **Konfigurasi** — salin `.env.example` menjadi `.env` lalu isi. Backend membaca variabel lingkungan
-   (`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `CORS_ALLOWED_ORIGINS`).
-3. **Backend**
+1. **Backend, tanpa database dan tanpa secret** (profil `dev`: H2 in-memory + data contoh)
    ```bash
    cd backend
-   export $(grep -v '^#' ../.env | xargs)   # Windows: isi variabel di run configuration IDE
    mvn spring-boot:run
    ```
-   Cek: <http://localhost:8080/api/ping>, <http://localhost:8080/actuator/health>, <http://localhost:8080/swagger-ui.html>
-4. **Frontend**
+   Login contoh: `admin`, `koordinator`, `zookeeper`, `dokter`, `gudang`, `kepala` (password `password123`).
+   Cek: <http://localhost:8080/api/ping>, <http://localhost:8080/swagger-ui.html>
+2. **Ke database Neon tim tanpa menyalin secret**: `./scripts/dev-neon.sh` (Windows: `.\scripts\dev-neon.ps1`).
+   Detail dan cara mengundang anggota di `docs/DATABASE.md`.
+3. **Frontend**
    ```bash
    cd frontend
    cp .env.example .env
@@ -43,9 +42,6 @@ JDK 21, Maven 3.9+, Node 22+, dan database Postgres (Neon/Supabase atau Docker).
    npm run dev
    ```
    Buka <http://localhost:5173>. Beranda menampilkan status koneksi ke backend.
-
-   > Setelah `npm install` pertama, **commit `frontend/package-lock.json`**. Sejak itu CI dan Docker otomatis
-   > memakai `npm ci` sehingga versi dependensi sama di semua anggota kelompok.
 
 Seluruh stack sekaligus: `docker compose up --build`.
 
